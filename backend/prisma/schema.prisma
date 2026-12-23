@@ -1,0 +1,250 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  IT
+  EMPLOYEE
+}
+
+enum DeviceStatus {
+  ONLINE
+  OFFLINE
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+model User {
+  id                   String               @id @default(uuid())
+  username             String               @unique
+  passwordHash         String
+  fullName             String?
+  role                 UserRole             @default(EMPLOYEE)
+  department           String?
+  createdAt            DateTime             @default(now())
+  requests             AccessRequest[]      @relation("Requester")
+  approvals            AccessRequest[]      @relation("Approver")
+  applicationRequests  ApplicationRequest[]
+}
+
+model Device {
+  id                   String               @id @default(uuid())
+  deviceCode           String               @unique
+  hostname             String
+  osName               String?
+  osVersion            String?
+  username             String?
+  ipAddress            String?
+  macAddress           String?
+  status               DeviceStatus         @default(OFFLINE)
+  unlockPasswordHash   String?
+  unlockPasswordSetAt  DateTime?
+  unlockPasswordExpiresAt DateTime?
+  unlockPasswordUsedAt DateTime?            // one-time password: set (and the hash cleared) when it unlocks files
+  networkBlocked       Boolean              @default(false)
+  employeeLabel        String?
+  uploadOverrideMbps   Int?                 // null inherits the default, 0 explicitly removes the cap
+  networkRevision      Int                  @default(0)
+  networkReport        Json?
+  networkReportedAt    DateTime?
+  networkAlerts        NetworkAlert[]
+  lanNetworks          Json?                // [{name, ip, subnet, gateway}] per adapter, sent with each heartbeat
+  publicIp             String?              // WAN IP seen from the Internet, looked up by the agent
+  currentApps          Json?                // [{name, rxPerSec, txPerSec}] top apps of the latest network sample
+  lastSeenAt           DateTime?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  networkSamples       NetworkSample[]
+  appNetworkUsage      AppNetworkUsage[]
+  requests             AccessRequest[]
+  downloadEvents       DownloadEvent[]
+  applicationRequests  ApplicationRequest[]
+  fileAccessRequests   FileAccessRequest[]
+}
+
+model NetworkSettings {
+  id                 Int @id @default(1)
+  uploadMbps         Int @default(0)
+  alertDownloadMbps  Int @default(50)
+  alertUploadMbps    Int @default(20)
+  revision           Int @default(0)
+}
+
+model NetworkAlert {
+  id             String @id @default(uuid())
+  deviceId       String
+  device         Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  direction      String
+  activeKey      String? @unique
+  thresholdMbps  Int
+  measuredMbps   Float
+  startedAt      DateTime @default(now())
+  lastSeenAt     DateTime @default(now())
+
+  @@index([lastSeenAt])
+}
+
+model NetworkSample {
+  id            String   @id @default(uuid())
+  deviceId      String
+  device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  receivedAt    DateTime @default(now())
+  receivedBytes BigInt   @default(0)
+  sentBytes     BigInt   @default(0)
+
+  @@index([deviceId, receivedAt])
+}
+
+// Network bytes per application per local day, incremented by every agent network sample.
+model AppNetworkUsage {
+  id        String   @id @default(uuid())
+  deviceId  String
+  device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  day       String   // local date YYYY-MM-DD
+  appName   String   // process image name, e.g. chrome.exe
+  rxBytes   BigInt   @default(0)
+  txBytes   BigInt   @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([deviceId, day, appName])
+  @@index([day])
+}
+
+model AccessRequest {
+  id           String        @id @default(uuid())
+  deviceId     String
+  device       Device        @relation(fields: [deviceId], references: [id])
+  requesterId  String
+  requester    User          @relation("Requester", fields: [requesterId], references: [id])
+  approverId   String?
+  approver     User?         @relation("Approver", fields: [approverId], references: [id])
+  requestType  String
+  description  String
+  status       RequestStatus @default(PENDING)
+  decisionNote String?
+  requestedAt  DateTime      @default(now())
+  decidedAt    DateTime?
+  expiresAt    DateTime?
+
+  @@index([status, requestedAt])
+}
+
+// File extensions the agent lets through without holding them for a password/approval.
+model AllowedExtension {
+  id        String   @id @default(uuid())
+  extension String   @unique // lowercase with leading dot, e.g. ".docx"
+  createdBy String?
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actor      String
+  action     String
+  targetType String
+  targetId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model DownloadEvent {
+  id               String   @id @default(uuid())
+  deviceId         String
+  device           Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  sourceApp        String   @default("Unknown")
+  sourceConfidence String   @default("low")
+  fileName         String
+  filePath         String?
+  fileExtension    String?
+  fileSize         BigInt?
+  sha256           String?
+  detectionMethod  String   @default("filesystem")
+  detectedAt       DateTime
+  createdAt        DateTime @default(now())
+
+  @@index([deviceId, detectedAt])
+  @@index([sourceApp, detectedAt])
+  @@index([sha256])
+}
+
+model ApplicationCatalog {
+  id            String            @id @default(uuid())
+  appName       String            @unique
+  publisher     String?
+  category      String?
+  defaultAction String            @default("DENY")
+  status        String            @default("ACTIVE")
+  createdAt     DateTime          @default(now())
+  rules         ApplicationRule[]
+}
+
+model ApplicationRule {
+  id            String             @id @default(uuid())
+  applicationId String
+  application   ApplicationCatalog @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  scopeType     String             @default("DEVICE")
+  scopeId       String?
+  ruleType      String             @default("ALLOW")
+  matchType     String
+  matchValue    String
+  status        String             @default("ACTIVE")
+  createdAt     DateTime           @default(now())
+
+  @@index([applicationId, status])
+}
+
+model FileAccessRequest {
+  id             String        @id @default(uuid())
+  deviceId       String
+  device         Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  fileName       String
+  originalPath   String
+  quarantinePath String?
+  sha256         String?
+  fileSize       BigInt?
+  sourceApp      String        @default("Unknown")
+  reason         String        @default("Cài đặt hoặc mở file cần IT phê duyệt")
+  status         RequestStatus @default(PENDING)
+  unlockMethod   String?
+  decidedBy      String?
+  decisionNote   String?
+  requestedAt    DateTime      @default(now())
+  decidedAt      DateTime?
+
+  @@index([deviceId, status, requestedAt])
+  @@index([sha256])
+}
+
+model ApplicationRequest {
+  id              String        @id @default(uuid())
+  deviceId        String
+  device          Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  requesterId     String
+  requester       User          @relation(fields: [requesterId], references: [id])
+  applicationName String
+  publisher       String?
+  version         String?
+  sha256          String?
+  reason          String
+  status          RequestStatus @default(PENDING)
+  decisionNote    String?
+  approverId      String?
+  requestedAt     DateTime      @default(now())
+  decidedAt       DateTime?
+  expiresAt       DateTime?
+
+  @@index([status, requestedAt])
+}

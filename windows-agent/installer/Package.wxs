@@ -1,0 +1,46 @@
+﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="TIC IT Resource Agent"
+           Manufacturer="TIC IT"
+           Version="2.0.1"
+           UpgradeCode="B4F1A2C0-9A0E-4B6A-9A0A-7C5D6E8F1023"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="TIC IT Resource Agent">
+        <Files Include="!(bindpath.Publish)\**">
+          <Exclude Files="!(bindpath.Publish)\**\*.pdb" />
+          <Exclude Files="!(bindpath.Publish)\Agent.Worker.exe" />
+        </Files>
+
+        <Component Id="AgentService" Guid="*" Bitness="always64">
+          <File Id="AgentExe" Source="!(bindpath.Publish)\Agent.Worker.exe" KeyPath="yes" />
+          <ServiceInstall Id="AgentServiceInstall"
+                          Name="TIC IT Resource Agent"
+                          DisplayName="TIC IT Resource Agent"
+                          Description="Registers the device, sends heartbeat, and reports download metadata."
+                          Type="ownProcess"
+                          Start="auto"
+                          ErrorControl="normal"
+                          Account="LocalSystem" />
+          <ServiceControl Id="AgentServiceControl"
+                          Name="TIC IT Resource Agent"
+                          Start="install"
+                          Stop="both"
+                          Remove="uninstall"
+                          Wait="yes" />
+        </Component>
+        <Component Id="PromptAutoStart" Guid="C3A8E1B0-4D2F-4A91-9B77-2E6F0C8A1D45">
+          <RegistryValue Root="HKLM"
+                         Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                         Name="TICAgentPrompt"
+                         Type="string"
+                         Value="[INSTALLFOLDER]Agent.Prompt.exe"
+                         KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+  </Package>
+</Wix>
